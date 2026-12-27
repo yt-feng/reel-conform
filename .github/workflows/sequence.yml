@@ -1,0 +1,63 @@
+name: Sequence
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        type: choice
+        options: [voice, film]
+        required: true
+      lanes:
+        type: string
+        required: true
+        description: JSON array of job slots in the staged edit list
+        default: '[0]'
+permissions:
+  contents: read
+concurrency:
+  group: sequence-${{ github.repository }}
+  cancel-in-progress: false
+jobs:
+  render:
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 34
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: ${{ fromJSON(inputs.lanes) }}
+    env:
+      PHASE: ${{ inputs.phase }}
+      SLOT: ${{ matrix.slot }}
+      OPENBLAS_NUM_THREADS: 1
+      OMP_NUM_THREADS: 3
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Stage timecoded source clips
+        env:
+          EDIT_SPEC: ${{ secrets.REEL_INPUT }}
+        run: python3 ingest.py
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11'
+      - name: Install codecs and fonts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -qy --no-install-recommends age ffmpeg fonts-noto-cjk fonts-noto-cjk-extra >/dev/null
+          if [ "$PHASE" = film ]; then
+            python -m pip install -q 'imageio-ffmpeg==0.6.0'
+          else
+            python -m pip install -q sherpa-onnx==1.12.26 numpy==1.26.4 soundfile==0.13.1 soxr==0.5.0.post1 pypinyin==0.55.0
+          fi
+      - name: Render and verify master
+        run: python sequence.py
+      - name: Save recipient-encrypted output
+        if: always() && hashFiles('delivery.age') != ''
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: delivery-${{ matrix.slot }}
+          path: delivery.age
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
