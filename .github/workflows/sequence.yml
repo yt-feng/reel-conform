@@ -14,7 +14,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: sequence-${{ github.repository }}
+  group: sequence-${{ github.repository }}-${{ inputs.phase }}
   cancel-in-progress: false
 jobs:
   render:
